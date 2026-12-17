@@ -1,1 +1,10 @@
-{"type":"module","scripts":{"test":"node --test core.test.js","check":"node --check app.js && node --check core.js && node --test core.test.js"},"devDependencies":{}}
+{
+  "name": "milinpass",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check app.js && node --check history.js && node --check settings.js && node --check service-worker.js && node --check ui.js && node --check icons.js && node --check i18n.js && npm test"
+  }
+}

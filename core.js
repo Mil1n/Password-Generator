@@ -1,150 +1,262 @@
+import { t } from './i18n.js';
+import { WORD_LISTS } from './words.js';
+export { WORD_LISTS };
+
 export const DEFAULT_SYMBOLS = '!@#$%^&*()-_=+[]{};:,.<>/?';
 export const AMBIGUOUS = 'O0Il1';
 export const DEFAULT_CHARS = {
-  upper: 'ABCDEFGHJKLMNPQRSTUVWXYZ',
-  lower: 'abcdefghijkmnopqrstuvwxyz',
-  numbers: '23456789',
+  upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  lower: 'abcdefghijklmnopqrstuvwxyz',
+  numbers: '0123456789',
   symbols: DEFAULT_SYMBOLS
 };
-export const DEFAULT_COMMON_PATTERNS = ['1234', 'qwerty', 'password', 'admin', 'letmein', '1111', '0000', 'пароль'];
-export const WORD_LISTS = {
-  en: ['neon', 'rocket', 'pixel', 'orbit', 'cipher', 'shadow', 'matrix', 'aurora', 'hyper', 'forest', 'silver', 'planet', 'harbor', 'velvet', 'signal', 'summit', 'ember', 'cobalt', 'meadow', 'quartz', 'falcon', 'river', 'castle', 'lantern', 'canyon', 'violet', 'winter', 'summer', 'spring', 'autumn', 'anchor', 'breeze'],
-  ru: ['север', 'искра', 'орбита', 'шифр', 'пиксель', 'радуга', 'ветер', 'сокол', 'берег', 'космос', 'маяк', 'тайга', 'звезда', 'волна', 'камень', 'молния', 'пламя', 'луна', 'солнце', 'ручей', 'город', 'лес', 'поле', 'облако', 'роса', 'мороз', 'гроза', 'парус', 'мост', 'ключ', 'сад', 'путь']
+
+export const DEFAULTS = {
+  mode: 'password', length: 20, upper: true, lower: true, numbers: true, symbols: true,
+  excludeAmbiguous: false, customSymbols: DEFAULT_SYMBOLS, minNumbers: 1, minSymbols: 1,
+  wordCount: 6, wordList: 'en', separator: '-', caseMode: 'title', phraseNumber: true,
+  phraseSymbol: true, pinLength: 6
 };
 export const PRESETS = {
-  maximum: { mode: 'password', length: 32, upper: true, lower: true, numbers: true, symbols: true, excludeAmbiguous: false, customSymbols: DEFAULT_SYMBOLS, minNumbers: 1, minSymbols: 1 },
-  readable: { mode: 'password', length: 24, upper: true, lower: true, numbers: true, symbols: true, excludeAmbiguous: true, customSymbols: DEFAULT_SYMBOLS, minNumbers: 1, minSymbols: 1 },
-  limited: { mode: 'password', length: 20, upper: true, lower: true, numbers: true, symbols: false, excludeAmbiguous: true, customSymbols: '!@#$%+-_', minNumbers: 1, minSymbols: 0 },
-  alnum: { mode: 'password', length: 24, upper: true, lower: true, numbers: true, symbols: false, excludeAmbiguous: false, customSymbols: '', minNumbers: 1, minSymbols: 0 },
-  passphrase: { mode: 'passphrase' }
+  maximum: { ...DEFAULTS, length: 32 },
+  readable: { ...DEFAULTS, length: 24, excludeAmbiguous: true },
+  limited: { ...DEFAULTS, symbols: false, excludeAmbiguous: true, minSymbols: 0 },
+  alnum: { ...DEFAULTS, length: 24, symbols: false, minSymbols: 0 },
+  passphrase: { ...DEFAULTS, mode: 'passphrase' }
 };
 
 export function hasCrypto(cryptoRef = globalThis.crypto) {
-  return Boolean(cryptoRef?.getRandomValues);
+  return typeof cryptoRef?.getRandomValues === 'function';
 }
 
 export function randomInt(max, cryptoRef = globalThis.crypto) {
-  if (!Number.isSafeInteger(max) || max < 1) throw new Error('Некорректная верхняя граница генератора случайных чисел');
-  if (!hasCrypto(cryptoRef)) throw new Error('Web Crypto API недоступен');
-  const range = 0x100000000;
-  const limit = range - (range % max);
+  const range = 2 ** 32;
+  if (!Number.isSafeInteger(max) || max < 1 || max > range) throw new RangeError('range');
+  if (!hasCrypto(cryptoRef)) throw new Error('crypto');
+  const limit = range - range % max;
   const a = new Uint32Array(1);
   do cryptoRef.getRandomValues(a); while (a[0] >= limit);
   return a[0] % max;
 }
 
-export function shuffle(value, rng = randomInt) {
-  const arr = [...value];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = rng(i + 1);
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+function integer(n, min, max) {
+  if (!Number.isInteger(n) || n < min || n > max) throw new RangeError('range');
+  return n;
+}
+
+// Pick a uniform index even when there are more than 2^53 possibilities.
+function randomIndex(size, rng) {
+  if (size === 1n) return 0n;
+  const bits = (size - 1n).toString(2).length;
+  let index;
+  do {
+    index = 0n;
+    for (let left = bits; left > 0; left -= 32) {
+      const n = Math.min(left, 32);
+      index = (index << BigInt(n)) + BigInt(rng(2 ** n));
+    }
+  } while (index >= size);
+  return index;
+}
+
+function groups(settings) {
+  const selected = [];
+  for (const [key, alphabet] of Object.entries(DEFAULT_CHARS)) {
+    if (!settings[key]) continue;
+    let chars = alphabet;
+    if (key === 'symbols') {
+      const symbols = settings.customSymbols ?? alphabet;
+      // The four alphabets must be disjoint for counting and sampling.
+      if (typeof symbols !== 'string' || !/^[!-/:-@[-`{-~]{1,64}$/.test(symbols)) {
+        throw new RangeError('invalidSymbols');
+      }
+      chars = [...new Set(symbols)].join('');
+    }
+    if (settings.excludeAmbiguous) chars = [...chars].filter(c => !AMBIGUOUS.includes(c)).join('');
+    let min = 1;
+    if (key === 'numbers') min = Math.max(1, integer(settings.minNumbers ?? 1, 0, 8));
+    if (key === 'symbols') min = Math.max(1, integer(settings.minSymbols ?? 1, 0, 8));
+    selected.push({ chars, min });
   }
-  return arr.join('');
+  return selected;
 }
 
-export function selectedSets(settings, chars = DEFAULT_CHARS) {
-  return ['upper', 'lower', 'numbers', 'symbols']
-    .filter((id) => settings[id])
-    .map((id) => id === 'symbols' && settings.customSymbols !== undefined ? settings.customSymbols : chars[id])
-    .filter(Boolean);
+export function selectedSets(settings) {
+  return groups(settings).map(group => group.chars);
 }
 
-export function buildPool(settings, chars = DEFAULT_CHARS) {
-  const selected = selectedSets(settings, chars);
-  if (!selected.length) return '';
-  let pool = selected.join('');
-  if (!settings.excludeAmbiguous) pool += AMBIGUOUS;
-  return [...new Set([...pool])].join('');
+export function buildPool(settings) {
+  return selectedSets(settings).join('');
 }
 
-function pickRequiredCharacters(settings, rng) {
-  const sets = selectedSets(settings);
-  const required = sets.map((set) => set[rng(set.length)]);
-  const minNumbers = Math.max(0, Number(settings.minNumbers || 0));
-  const minSymbols = Math.max(0, Number(settings.minSymbols || 0));
-  for (let i = required.filter((char) => /\d/.test(char)).length; i < minNumbers; i++) required.push(DEFAULT_CHARS.numbers[rng(DEFAULT_CHARS.numbers.length)]);
-  const symbols = settings.customSymbols || DEFAULT_CHARS.symbols;
-  for (let i = required.filter((char) => /[^A-Za-zА-Яа-яЁё0-9]/.test(char)).length; i < minSymbols; i++) required.push(symbols[rng(symbols.length)]);
-  return required;
+// Count valid suffixes. Each next character owns a block of exactly as many
+// indices as there are valid ways to complete that prefix.
+function passwordSpace(settings) {
+  const length = integer(settings.length, 12, 64);
+  const sets = groups(settings);
+  if (!sets.length) throw new RangeError('emptyPool');
+  const required = sets.map(s => s.min);
+  const memo = new Map();
+
+  function count(left, need) {
+    if (need.reduce((a, b) => a + b, 0) > left) return 0n;
+    if (!left) return 1n;
+    const key = need.reduce((key, n) => key * 10 + n, left);
+    if (memo.has(key)) return memo.get(key);
+    let total = 0n;
+    sets.forEach(({ chars }, i) => {
+      const before = need[i];
+      if (before) need[i]--;
+      total += BigInt(chars.length) * count(left - 1, need);
+      need[i] = before;
+    });
+    memo.set(key, total);
+    return total;
+  }
+
+  const size = count(length, required);
+  if (!size) throw new RangeError('incompatible');
+
+  function generate(rng = randomInt) {
+    const need = [...required];
+    let index = randomIndex(size, rng);
+    let result = '';
+    for (let left = length; left > 0; left--) {
+      for (const [i, { chars }] of sets.entries()) {
+        const before = need[i];
+        if (before) need[i]--;
+        const ways = count(left - 1, need);
+        const block = BigInt(chars.length) * ways;
+        if (index < block) {
+          result += chars[Number(index / ways)];
+          index %= ways;
+          break;
+        }
+        index -= block;
+        need[i] = before;
+      }
+    }
+    return result;
+  }
+
+  return { generate, entropy: size.toString(2).length - 1 };
 }
 
 export function generatePassword(settings, rng = randomInt) {
-  const len = Number(settings.length);
-  const pool = buildPool(settings);
-  if (!pool) return 'Выберите хотя бы один набор символов';
-  const requiredChars = pickRequiredCharacters(settings, rng);
-  if (requiredChars.length > len) return 'Длина меньше количества обязательных символов';
-  const randomChars = Array.from({ length: len - requiredChars.length }, () => pool[rng(pool.length)]);
-  return shuffle([...requiredChars, ...randomChars].join(''), rng);
+  return passwordSpace(settings).generate(rng);
+}
+
+export function generatePin(length = 6, rng = randomInt) {
+  return Array.from({ length: integer(length, 4, 12) }, () => rng(10)).join('');
+}
+
+function phraseOptions(settings, wordLists) {
+  const words = wordLists[settings.wordList ?? 'en'];
+  const count = integer(settings.wordCount ?? 6, 3, 8);
+  const separator = settings.separator ?? '-';
+  if (!Array.isArray(words) || !words.length || !['-', '_', '.', ' '].includes(separator)) {
+    throw new RangeError('range');
+  }
+  return { words, count, separator };
 }
 
 export function generatePassphrase(settings, rng = randomInt, wordLists = WORD_LISTS) {
-  const words = wordLists[settings.wordList] || wordLists.en;
-  const count = Number(settings.wordCount || 4);
-  const separator = settings.separator ?? '-';
+  const { words, count, separator } = phraseOptions(settings, wordLists);
   const picked = Array.from({ length: count }, () => words[rng(words.length)]);
   if (settings.caseMode === 'title') picked[0] = picked[0][0].toUpperCase() + picked[0].slice(1);
-  if (settings.caseMode === 'upper') picked.forEach((word, index) => { picked[index] = word.toUpperCase(); });
   let phrase = picked.join(separator);
-  if (settings.phraseNumber) phrase += `${separator}${rng(90) + 10}`;
+  if (settings.caseMode === 'upper') phrase = phrase.toUpperCase();
+  if (settings.phraseNumber) phrase += separator + (rng(90) + 10);
   if (settings.phraseSymbol) phrase += DEFAULT_SYMBOLS[rng(DEFAULT_SYMBOLS.length)];
   return phrase;
 }
 
 export function passphraseEntropy(settings, wordLists = WORD_LISTS) {
-  const words = wordLists[settings.wordList] || wordLists.en;
-  let bits = Number(settings.wordCount || 4) * Math.log2(words.length);
+  const { words, count } = phraseOptions(settings, wordLists);
+  let bits = count * Math.log2(words.length);
   if (settings.phraseNumber) bits += Math.log2(90);
   if (settings.phraseSymbol) bits += Math.log2(DEFAULT_SYMBOLS.length);
-  return Math.round(bits);
+  return Math.floor(bits);
 }
 
-export function hasCommonPattern(value, patterns = DEFAULT_COMMON_PATTERNS) {
+export function createGenerator(settings) {
+  const s = { ...settings };
+  if (s.mode === 'passphrase') {
+    return { generate: (rng) => generatePassphrase(s, rng), entropy: passphraseEntropy(s) };
+  }
+  if (s.mode === 'pin') {
+    const n = integer(s.pinLength, 4, 12);
+    return { generate: (rng) => generatePin(n, rng), entropy: Math.floor(n * Math.log2(10)) };
+  }
+  return passwordSpace(s);
+}
+
+// Read only known, typed generator fields from storage, profiles and JSON.
+// Older MilinPass exports used the preset name to switch to phrase mode.
+export function readSettings(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalidSettings');
+  const values = { ...DEFAULTS };
+  let found = false;
+  for (const [key, fallback] of Object.entries(DEFAULTS)) {
+    if (!Object.hasOwn(input, key)) continue;
+    if (typeof input[key] !== typeof fallback) throw new Error('invalidSettings');
+    values[key] = input[key];
+    found = true;
+  }
+  if (!values.symbols && !values.customSymbols) values.customSymbols = DEFAULT_SYMBOLS;
+  if (!input.mode && input.preset === 'passphrase') values.mode = 'passphrase';
+  if (!found || !['password', 'passphrase', 'pin'].includes(values.mode)
+      || !['en', 'ru'].includes(values.wordList) || !['title', 'upper', 'lower'].includes(values.caseMode)
+      || values.customSymbols.length > 64) throw new Error('invalidSettings');
+  integer(values.pinLength, 4, 12);
+  integer(values.minNumbers, 0, 8);
+  integer(values.minSymbols, 0, 8);
+  phraseOptions(values, WORD_LISTS);
+  passwordSpace(values);
+  return values;
+}
+
+const COMMON = ['1234', 'qwerty', 'password', 'admin', 'letmein', '1111', '0000', 'пароль',
+  'йцукен', 'asdf', 'zxcv', 'welcome', 'iloveyou', 'dragon', 'monkey', 'abcde', '9876'];
+
+export function hasCommonPattern(value) {
   const normalized = value.toLowerCase();
-  return patterns.some((pattern) => normalized.includes(pattern));
+  return COMMON.some(pattern => normalized.includes(pattern))
+    || /(.)\1{2,}|^(.{1,32})\2+$/u.test(normalized);
 }
 
-export function policyChecks(value, mode = 'password') {
-  const lengthLimit = mode === 'passphrase' ? value.length >= 12 && value.length <= 128 : value.length >= 12 && value.length <= 64;
-  return [
-    { label: mode === 'passphrase' ? '12–128 символов' : '12–64 символа', pass: lengthLimit },
-    { label: 'Есть A–Z/А–Я', pass: /[A-ZА-ЯЁ]/.test(value) },
-    { label: 'Есть a–z/а–я', pass: /[a-zа-яё]/.test(value) },
-    { label: 'Есть цифра', pass: /\d/.test(value) },
-    { label: 'Есть спецсимвол', pass: /[^A-Za-zА-Яа-яЁё0-9]/.test(value) },
-    { label: 'Нет явных шаблонов', pass: !hasCommonPattern(value) && !/(.)\1{2,}/.test(value) }
-  ];
+// The origin of a user's password is unknown. Only report observable signals.
+export function inspectPassword(value) {
+  const length = [...value].length;
+  const checks = {
+    longEnough: length >= 16,
+    mixedCase: /\p{Lu}/u.test(value) && /\p{Ll}/u.test(value),
+    hasDigits: /\p{N}/u.test(value),
+    hasSymbols: /[^\p{L}\p{N}]/u.test(value),
+    noPatterns: !!length && !hasCommonPattern(value)
+  };
+  const strength = !length ? 'noData' : length < 12 || !checks.noPatterns ? 'weak'
+    : length >= 16 && Object.values(checks).filter(Boolean).length >= 4 ? 'goodSigns' : 'improve';
+  return { checks, strength };
 }
 
 export function estimateEntropy(value, settings = {}) {
-  if (settings.mode === 'passphrase') return passphraseEntropy(settings);
-  let poolSize = 0;
-  if (/[A-ZА-ЯЁ]/.test(value)) poolSize += 59;
-  if (/[a-zа-яё]/.test(value)) poolSize += 59;
-  if (/\d/.test(value)) poolSize += 10;
-  if (/[^A-Za-zА-Яа-яЁё0-9]/.test(value)) poolSize += (settings.customSymbols || DEFAULT_SYMBOLS).length + 4;
-  return poolSize ? Math.round(value.length * Math.log2(poolSize)) : 0;
+  if (!value || (!settings.mode && !settings.length)) return 0;
+  return createGenerator(settings).entropy;
 }
 
-export function scorePassword(value, settings = {}) {
-  if (!value || value.includes('Выберите') || value.includes('Длина') || value.includes('недоступен')) return {score: 0, label: 'Нет данных', entropy: 0, checks: []};
-  const checks = policyChecks(value, settings.mode || 'password');
-  const entropy = estimateEntropy(value, settings);
-  let score = Math.min(100, Math.round((entropy / 120) * 100));
-  score -= checks.filter((check) => !check.pass).length * 8;
-  score = Math.max(0, Math.min(100, score));
-  const label = score < 45 ? 'Слабый' : score < 75 ? 'Средний' : score < 90 ? 'Сильный' : 'Очень сильный';
-  return { score, label, entropy, checks };
+export function scorePassword(value, settings, entropy = estimateEntropy(value, settings)) {
+  const score = Math.min(100, Math.round(entropy / 128 * 100));
+  const label = !value ? 'noData' : entropy < 40 ? 'weak' : entropy < 70 ? 'medium'
+    : entropy < 100 ? 'strong' : 'veryStrong';
+  const phrase = settings?.mode === 'passphrase' && ['strong', 'veryStrong'].includes(label);
+  return { score, label: phrase ? label + 'Phrase' : label, entropy, checks: inspectPassword(value).checks };
 }
 
-export function weakSettingsMessage(settings) {
-  if (settings.mode === 'passphrase') {
-    if (Number(settings.wordCount || 4) < 4) return 'Предупреждение: для passphrase лучше использовать минимум 4 слова.';
-    return '';
-  }
-  const sets = selectedSets(settings).length;
-  if (sets === 1) return 'Предупреждение: выбран только один набор символов — такой пароль проще перебрать.';
-  if (Number(settings.length) < 16) return 'Предупреждение: для важных аккаунтов лучше использовать 16+ символов.';
-  if (!settings.symbols) return 'Подсказка: спецсимволы обычно повышают устойчивость пароля.';
+export function weakSettingsMessage(settings, lang = 'ru') {
+  if (settings.mode === 'pin') return t('pinWarning', lang);
+  if (settings.mode === 'passphrase') return settings.wordCount < 5 ? t('wordsWarning', lang) : '';
+  if (selectedSets(settings).length === 1) return t('setsWarning', lang);
+  if (settings.length < 16) return t('lengthWarning', lang);
   return '';
 }
