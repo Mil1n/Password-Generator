@@ -122,6 +122,10 @@ with sync_playwright() as pw:
         assert not errors,errors
         assert not external,external
         studio.evaluate('navigator.serviceWorker.ready')
+        # A newly opened noopener tab can finish its first navigation before
+        # the worker claims clients. One online reload is the normal transition.
+        if not studio.evaluate('() => Boolean(navigator.serviceWorker.controller)'):
+            studio.reload(wait_until='domcontentloaded')
         for _ in range(80):
             if studio.evaluate('() => Boolean(navigator.serviceWorker.controller)'):
                 break
