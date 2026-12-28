@@ -85,3 +85,11 @@ test('encrypted backup roundtrip, wrong master, tampering and occupied vault pre
   await assert.rejects(t.importEncrypted(JSON.stringify(bad),master,true),/wrongMaster/);
   assert.equal(b.getItem(VAULT_KEY),snapshot);
 });
+
+test('safety lab returns only aggregate indicators, no passwords', async()=>{
+ const {localSafetyLab}=await import('./security.js');
+ const result=localSafetyLab(['password123','password123','']);
+ assert.equal(result.count,2);assert.equal(result.duplicates,1);assert.equal(result.short,2);assert.equal(result.common,2);
+ assert.ok(!JSON.stringify(result).includes('password123'));
+ assert.throws(()=>localSafetyLab(['x'.repeat(257)]));
+});
