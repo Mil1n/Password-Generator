@@ -12,7 +12,9 @@
     <a href="#privacy">Приватность</a> &nbsp;·&nbsp;
     <a href="#dev">Разработка</a>
   </p>
-  <img src="docs/milinpass.png" width="100%" alt="MilinPass в теме Midnight. Пароль из 20 символов, оценка стойкости и выбор наборов символов">
+  <img src="docs/current-main.webp" width="100%" alt="MilinPass: генератор паролей, результат скрыт">
+
+<p><small>Снимки сделаны в чистом браузере, с замаскированным результатом и учебным сценарием; настоящие секреты не использовались.</small></p>
 </div>
 
 > **[Открыть приложение в MIL1N OS →](https://mil1n.github.io/apps/password/)** · [Каталог проектов](https://mil1n.github.io/)
@@ -94,6 +96,8 @@ MilinPass выставит длину 20, исключит `O 0 I l 1` и огр
 
 <a id="privacy-studio"></a>
 ## MilinPass — Privacy Studio
+
+![Privacy Studio: учебная ситуация в академии безопасности](docs/current-studio.webp)
 
 Откройте **Privacy Studio** на главном экране. Новая лаборатория открывается в отдельной вкладке и не изменяет настройки и историю генератора. Интерфейс поддерживает RU/EN/UK; временные данные не сохраняются при перезагрузке.
 
